@@ -7,16 +7,22 @@ import com.habitat.server.dto.HabitScheduleResponse;
 import com.habitat.server.model.Habit;
 import com.habitat.server.model.HabitLog;
 import com.habitat.server.model.HabitSchedule;
+import com.habitat.server.model.User;
 import com.habitat.server.repository.HabitLogRepository;
 import com.habitat.server.repository.HabitRepository;
 import com.habitat.server.repository.HabitScheduleRepository;
+import com.habitat.server.repository.UserRepository;
+import com.habitat.server.security.UserPrincipal;
 import com.habitat.server.testsupport.HabitTestDataFactory;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
+import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
@@ -51,8 +57,29 @@ class HabitIntegrationTests {
     @Autowired
     private HabitScheduleRepository habitScheduleRepository;
 
+    @Autowired
+    private UserRepository userRepository;
+
+    private UserPrincipal testPrincipal;
+
+    // The real request path is JWT-based (covered by AuthIntegrationTests); these tests go straight
+    // to a security-context principal backed by a real, persisted user so FK/ownership checks still
+    // hold, without re-proving the token round trip in every single test here.
+    @BeforeEach
+    void createTestUser() {
+        User user = new User();
+        user.setEmail("habit-integration-" + System.nanoTime() + "@example.com");
+        user.setPasswordHash("unused");
+        User saved = userRepository.save(user);
+        testPrincipal = UserPrincipal.from(saved);
+    }
+
+    private RequestPostProcessor asUser() {
+        return SecurityMockMvcRequestPostProcessors.user(testPrincipal);
+    }
+
     private HabitResponse createAndParse(HabitRequest request) throws Exception {
-        String response = mockMvc.perform(post("/habits")
+        String response = mockMvc.perform(post("/habits").with(asUser())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(request)))
             .andExpect(status().isOk())
@@ -61,7 +88,7 @@ class HabitIntegrationTests {
     }
 
     private HabitDetailResponse getAndParse(long id) throws Exception {
-        String response = mockMvc.perform(get("/habits/" + id))
+        String response = mockMvc.perform(get("/habits/" + id).with(asUser()))
             .andExpect(status().isOk())
             .andReturn().getResponse().getContentAsString();
         return objectMapper.readValue(response, HabitDetailResponse.class);
@@ -79,19 +106,19 @@ class HabitIntegrationTests {
         }
         long id = createAndParse(request).id();
 
-        mockMvc.perform(post("/habits/complete/" + id).header("X-Timezone", aheadZone))
+        mockMvc.perform(post("/habits/complete/" + id).with(asUser()).header("X-Timezone", aheadZone))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.completedToday").value(true));
 
-        mockMvc.perform(get("/habits/" + id).header("X-Timezone", aheadZone))
+        mockMvc.perform(get("/habits/" + id).with(asUser()).header("X-Timezone", aheadZone))
             .andExpect(jsonPath("$.completedToday").value(true));
-        mockMvc.perform(get("/habits/" + id).header("X-Timezone", behindZone))
+        mockMvc.perform(get("/habits/" + id).with(asUser()).header("X-Timezone", behindZone))
             .andExpect(jsonPath("$.completedToday").value(false));
     }
 
     @Test
     void timezoneHeader_invalidValue_isIgnoredRatherThanRejected() throws Exception {
-        mockMvc.perform(get("/habits").header("X-Timezone", "Not/AZone"))
+        mockMvc.perform(get("/habits").with(asUser()).header("X-Timezone", "Not/AZone"))
             .andExpect(status().isOk());
     }
 
@@ -100,21 +127,21 @@ class HabitIntegrationTests {
         HabitResponse created = createAndParse(HabitTestDataFactory.aHabitRequest());
         long id = created.id();
 
-        mockMvc.perform(get("/habits/" + id))
+        mockMvc.perform(get("/habits/" + id).with(asUser()))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.name").value("Exercise"));
 
         HabitRequest updatePayload = withColor(HabitTestDataFactory.aHabitRequest(), Habit.Color.AMBER);
-        mockMvc.perform(put("/habits/" + id)
+        mockMvc.perform(put("/habits/" + id).with(asUser())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(updatePayload)))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.color").value("AMBER"));
 
-        mockMvc.perform(delete("/habits/" + id))
+        mockMvc.perform(delete("/habits/" + id).with(asUser()))
             .andExpect(status().isOk());
 
-        mockMvc.perform(get("/habits/" + id))
+        mockMvc.perform(get("/habits/" + id).with(asUser()))
             .andExpect(status().isNotFound());
     }
 
@@ -152,7 +179,7 @@ class HabitIntegrationTests {
         updatePayload.habitSchedule().add(HabitTestDataFactory.aScheduleRequest(DayOfWeek.WEDNESDAY, LocalTime.of(7, 0), LocalTime.of(8, 0))); // unchanged
         updatePayload.habitSchedule().add(HabitTestDataFactory.aScheduleRequest(DayOfWeek.FRIDAY, LocalTime.of(18, 0), LocalTime.of(19, 0))); // new
 
-        mockMvc.perform(put("/habits/" + created.id())
+        mockMvc.perform(put("/habits/" + created.id()).with(asUser())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(updatePayload)))
             .andExpect(status().isOk());
@@ -188,7 +215,7 @@ class HabitIntegrationTests {
 
         HabitRequest updatePayload = withColor(HabitTestDataFactory.aHabitRequest(), Habit.Color.PURPLE);
 
-        mockMvc.perform(put("/habits/" + created.id())
+        mockMvc.perform(put("/habits/" + created.id()).with(asUser())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(updatePayload)))
             .andExpect(status().isOk());
@@ -207,7 +234,7 @@ class HabitIntegrationTests {
         request.habitSchedule().add(HabitTestDataFactory.aScheduleRequest(today.getDayOfWeek(), LocalTime.of(6, 0), LocalTime.of(7, 0)));
         HabitResponse created = createAndParse(request);
 
-        mockMvc.perform(post("/habits/complete/" + created.id()))
+        mockMvc.perform(post("/habits/complete/" + created.id()).with(asUser()))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.currentStreak").value(1))
             .andExpect(jsonPath("$.maxStreak").value(1))
@@ -223,10 +250,10 @@ class HabitIntegrationTests {
         request.habitSchedule().add(HabitTestDataFactory.aScheduleRequest(today.getDayOfWeek(), LocalTime.of(6, 0), LocalTime.of(7, 0)));
         HabitResponse created = createAndParse(request);
 
-        mockMvc.perform(post("/habits/complete/" + created.id()))
+        mockMvc.perform(post("/habits/complete/" + created.id()).with(asUser()))
             .andExpect(status().isOk());
 
-        mockMvc.perform(post("/habits/complete/" + created.id()))
+        mockMvc.perform(post("/habits/complete/" + created.id()).with(asUser()))
             .andExpect(status().isBadRequest());
     }
 
@@ -241,7 +268,7 @@ class HabitIntegrationTests {
         request.habitSchedule().add(HabitTestDataFactory.aScheduleRequest(notToday, LocalTime.of(6, 0), LocalTime.of(7, 0)));
         HabitResponse created = createAndParse(request);
 
-        mockMvc.perform(post("/habits/complete/" + created.id()))
+        mockMvc.perform(post("/habits/complete/" + created.id()).with(asUser()))
             .andExpect(status().isNotFound());
     }
 
@@ -266,7 +293,7 @@ class HabitIntegrationTests {
         managed.addLog(pastLog);
         habitRepository.save(managed);
 
-        mockMvc.perform(post("/habits/complete/" + created.id()))
+        mockMvc.perform(post("/habits/complete/" + created.id()).with(asUser()))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.currentStreak").value(2));
     }
@@ -278,10 +305,10 @@ class HabitIntegrationTests {
         request.habitSchedule().add(HabitTestDataFactory.aScheduleRequest(today.getDayOfWeek(), LocalTime.of(6, 0), LocalTime.of(7, 0)));
         HabitResponse created = createAndParse(request);
 
-        mockMvc.perform(post("/habits/complete/" + created.id()))
+        mockMvc.perform(post("/habits/complete/" + created.id()).with(asUser()))
             .andExpect(status().isOk());
 
-        mockMvc.perform(post("/habits/undo/" + created.id()))
+        mockMvc.perform(post("/habits/undo/" + created.id()).with(asUser()))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.currentStreak").value(0))
             .andExpect(jsonPath("$.totalXpEarned").value(0))
@@ -296,7 +323,7 @@ class HabitIntegrationTests {
         request.habitSchedule().add(HabitTestDataFactory.aScheduleRequest(today.getDayOfWeek(), LocalTime.of(6, 0), LocalTime.of(7, 0)));
         HabitResponse created = createAndParse(request);
 
-        mockMvc.perform(post("/habits/undo/" + created.id()))
+        mockMvc.perform(post("/habits/undo/" + created.id()).with(asUser()))
             .andExpect(status().isNotFound());
     }
 
@@ -313,10 +340,10 @@ class HabitIntegrationTests {
         managed.setMaxStreak(10);
         habitRepository.save(managed);
 
-        mockMvc.perform(post("/habits/complete/" + created.id()))
+        mockMvc.perform(post("/habits/complete/" + created.id()).with(asUser()))
             .andExpect(status().isOk());
 
-        mockMvc.perform(post("/habits/undo/" + created.id()))
+        mockMvc.perform(post("/habits/undo/" + created.id()).with(asUser()))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.maxStreak").value(10));
     }
@@ -338,11 +365,11 @@ class HabitIntegrationTests {
         managed.addLog(pastLog);
         habitRepository.save(managed);
 
-        mockMvc.perform(post("/habits/complete/" + created.id()))
+        mockMvc.perform(post("/habits/complete/" + created.id()).with(asUser()))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.currentStreak").value(2));
 
-        mockMvc.perform(post("/habits/undo/" + created.id()))
+        mockMvc.perform(post("/habits/undo/" + created.id()).with(asUser()))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.currentStreak")
                 .value(1)); // reverts to match the one remaining historical completion, not 0
@@ -363,7 +390,7 @@ class HabitIntegrationTests {
         scheduledOtherDayRequest.habitSchedule().add(HabitTestDataFactory.aScheduleRequest(notToday, LocalTime.of(6, 0), LocalTime.of(7, 0)));
         createAndParse(scheduledOtherDayRequest);
 
-        mockMvc.perform(get("/schedule/today"))
+        mockMvc.perform(get("/schedule/today").with(asUser()))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.length()").value(1))
             .andExpect(jsonPath("$[0].habitId").value(scheduledToday.id()))
@@ -377,18 +404,18 @@ class HabitIntegrationTests {
         request.habitSchedule().add(HabitTestDataFactory.aScheduleRequest(today.getDayOfWeek(), LocalTime.of(6, 0), LocalTime.of(7, 0)));
         HabitResponse created = createAndParse(request);
 
-        mockMvc.perform(get("/schedule/today"))
+        mockMvc.perform(get("/schedule/today").with(asUser()))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.length()").value(1));
 
         HabitRequest updatePayload = HabitTestDataFactory.aHabitRequest(); // empty schedule list
 
-        mockMvc.perform(put("/habits/" + created.id())
+        mockMvc.perform(put("/habits/" + created.id()).with(asUser())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(updatePayload)))
             .andExpect(status().isOk());
 
-        mockMvc.perform(get("/schedule/today"))
+        mockMvc.perform(get("/schedule/today").with(asUser()))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.length()").value(0));
     }
@@ -401,7 +428,7 @@ class HabitIntegrationTests {
         HabitResponse created = createAndParse(request);
 
         HabitRequest updatePayload = HabitTestDataFactory.aHabitRequest(); // empty schedule list
-        mockMvc.perform(put("/habits/" + created.id())
+        mockMvc.perform(put("/habits/" + created.id()).with(asUser())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(updatePayload)))
             .andExpect(status().isOk());
@@ -428,7 +455,7 @@ class HabitIntegrationTests {
         HabitResponse created = createAndParse(request);
 
         HabitRequest removePayload = HabitTestDataFactory.aHabitRequest(); // empty schedule list
-        mockMvc.perform(put("/habits/" + created.id())
+        mockMvc.perform(put("/habits/" + created.id()).with(asUser())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(removePayload)))
             .andExpect(status().isOk());
@@ -436,7 +463,7 @@ class HabitIntegrationTests {
         HabitRequest reAddPayload = HabitTestDataFactory.aHabitRequest();
         reAddPayload.habitSchedule().add(HabitTestDataFactory.aScheduleRequest(today.getDayOfWeek(), LocalTime.of(9, 0), LocalTime.of(10, 0)));
 
-        mockMvc.perform(put("/habits/" + created.id())
+        mockMvc.perform(put("/habits/" + created.id()).with(asUser())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(reAddPayload)))
             .andExpect(status().isOk());

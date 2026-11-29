@@ -7,5 +7,5 @@ import java.time.DayOfWeek;
 import java.util.List;
 
 public interface HabitScheduleRepository extends JpaRepository<HabitSchedule, Long> {
-    List<HabitSchedule> findByDayOfWeekAndEffectiveUntilIsNullOrderByStartTime(DayOfWeek dayOfWeek);
+    List<HabitSchedule> findByDayOfWeekAndEffectiveUntilIsNullAndHabit_UserIdOrderByStartTime(DayOfWeek dayOfWeek, Long userId);
 }
