@@ -2,6 +2,7 @@ package com.habitat.server.testsupport;
 
 import com.habitat.server.dto.HabitRequest;
 import com.habitat.server.dto.HabitResponse;
+import com.habitat.server.dto.HabitStats;
 import com.habitat.server.dto.HabitScheduleRequest;
 import com.habitat.server.model.Habit;
 import com.habitat.server.model.HabitSchedule;
@@ -109,7 +110,8 @@ public class HabitTestDataFactory {
             1L, "Exercise", "Daily workout", "", "dumbbell", Habit.Color.BLUE, "reps",
             Habit.FrequencyType.DAILY, true, true, new ArrayList<>(List.of("health")),
             new ArrayList<>(), LocalDate.now(), 0, 0, 10, 0, false, true, 0L,
-            new ArrayList<>(List.of(false, false, false, false, false, false, false))
+            new ArrayList<>(List.of(false, false, false, false, false, false, false)),
+            HabitStats.EMPTY
         );
     }
 }
