@@ -4,6 +4,7 @@ import com.habitat.server.dto.HabitDetailResponse;
 import com.habitat.server.dto.HabitRequest;
 import com.habitat.server.dto.HabitResponse;
 import com.habitat.server.service.HabitService;
+import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -25,12 +26,12 @@ public class HabitController {
     }
 
     @PostMapping
-    public HabitResponse createHabit(@RequestBody HabitRequest habit) {
+    public HabitResponse createHabit(@Valid @RequestBody HabitRequest habit) {
         return habitService.createHabit(habit);
     }
 
     @PutMapping("/{id}")
-    public HabitResponse updateHabit(@PathVariable long id, @RequestBody HabitRequest updatedHabit) {
+    public HabitResponse updateHabit(@PathVariable long id, @Valid @RequestBody HabitRequest updatedHabit) {
         return habitService.updateHabit(id, updatedHabit);
     }
 

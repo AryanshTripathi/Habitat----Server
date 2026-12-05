@@ -17,6 +17,7 @@ import com.habitat.server.model.HabitSchedule;
 import com.habitat.server.repository.HabitLogRepository;
 import com.habitat.server.repository.HabitRepository;
 import com.habitat.server.repository.HabitScheduleRepository;
+import com.habitat.server.security.CurrentUser;
 import com.habitat.server.time.UserClock;
 import org.springframework.stereotype.Service;
 
@@ -35,27 +36,30 @@ public class HabitService {
     private final HabitLogRepository habitLogRepository;
     private final HabitScheduleRepository habitScheduleRepository;
     private final UserClock userClock;
+    private final CurrentUser currentUser;
 
-    public HabitService(HabitRepository habitRepository, HabitLogRepository habitLogRepository, HabitScheduleRepository habitScheduleRepository, UserClock userClock) {
+    public HabitService(HabitRepository habitRepository, HabitLogRepository habitLogRepository, HabitScheduleRepository habitScheduleRepository, UserClock userClock, CurrentUser currentUser) {
         this.habitRepository = habitRepository;
         this.habitLogRepository = habitLogRepository;
         this.habitScheduleRepository = habitScheduleRepository;
         this.userClock = userClock;
+        this.currentUser = currentUser;
     }
 
     public List<HabitResponse> getAllHabits() {
-        return habitRepository.findAll().stream()
+        return habitRepository.findByUserId(currentUser.id()).stream()
             .map(this::toResponse)
             .collect(Collectors.toList());
     }
 
     public HabitDetailResponse getHabitById(long habitId) {
-        Habit habit = habitRepository.findById(habitId).orElseThrow(() -> new HabitNotFoundException(habitId));
+        Habit habit = findOwnedHabit(habitId);
         return toDetailResponse(habit);
     }
 
     public HabitResponse createHabit(HabitRequest request) {
         Habit habit = new Habit();
+        habit.setUserId(currentUser.id());
         habit.setName(request.name());
         habit.setXpPerCompletion(DEFAULT_XP_PER_COMPLETION);
         applyEditableFields(habit, request);
@@ -74,7 +78,7 @@ public class HabitService {
     }
 
     public HabitResponse updateHabit(long id, HabitRequest request) {
-        Habit existingHabit = habitRepository.findById(id).orElseThrow(() -> new HabitNotFoundException(id));
+        Habit existingHabit = findOwnedHabit(id);
 
         applyEditableFields(existingHabit, request);
 
@@ -88,14 +92,14 @@ public class HabitService {
     }
 
     public void deleteHabit(long habitId) {
-        if (!habitRepository.existsById(habitId)) {
+        if (!habitRepository.existsByIdAndUserId(habitId, currentUser.id())) {
             throw new HabitNotFoundException("Habit Id to be deleted not found");
         }
         habitRepository.deleteById(habitId);
     }
 
     public HabitResponse completeHabit(long id) {
-        Habit habit = habitRepository.findById(id).orElseThrow(() -> new HabitNotFoundException(id));
+        Habit habit = findOwnedHabit(id);
         LocalDate completionDate = userClock.today();
 
         boolean duplicateCompletion = habitLogRepository.existsByHabit_IdAndCompletionDate(id, completionDate);
@@ -123,7 +127,7 @@ public class HabitService {
     }
 
     public HabitResponse undoCompletion(long habitId) {
-        Habit habit = habitRepository.findById(habitId).orElseThrow(() -> new HabitNotFoundException(habitId));
+        Habit habit = findOwnedHabit(habitId);
         LocalDate today = userClock.today();
 
         HabitLog todayLog = habitLogRepository.findByHabit_IdAndCompletionDate(habitId, today)
@@ -149,7 +153,8 @@ public class HabitService {
 
     public List<ScheduleTodayRowResponse> getTodaySchedule() {
         LocalDate today = userClock.today();
-        List<HabitSchedule> todaySchedules = habitScheduleRepository.findByDayOfWeekAndEffectiveUntilIsNullOrderByStartTime(today.getDayOfWeek());
+        List<HabitSchedule> todaySchedules = habitScheduleRepository
+            .findByDayOfWeekAndEffectiveUntilIsNullAndHabit_UserIdOrderByStartTime(today.getDayOfWeek(), currentUser.id());
 
         return todaySchedules.stream()
             .map(schedule -> {
@@ -168,6 +173,11 @@ public class HabitService {
                 );
             })
             .collect(Collectors.toList());
+    }
+
+    private Habit findOwnedHabit(long habitId) {
+        return habitRepository.findByIdAndUserId(habitId, currentUser.id())
+            .orElseThrow(() -> new HabitNotFoundException(habitId));
     }
 
     // --- field mapping helpers ---
@@ -240,7 +250,7 @@ public class HabitService {
 
     private HabitDetailResponse toDetailResponse(Habit habit) {
         HabitResponse base = toResponse(habit);
-        List<List<DayStatus>> heatmap = computeHeatmap(habit.getId(), habit.getHabitSchedule(), userClock.today());
+        List<List<DayStatus>> heatmap = computeHeatmap(habit, habit.getHabitSchedule(), userClock.today());
 
         return new HabitDetailResponse(
             base.id(),
@@ -320,25 +330,24 @@ public class HabitService {
         return weekStatus;
     }
 
-    private List<List<DayStatus>> computeHeatmap(long habitId, List<HabitSchedule> scheduleHistory, LocalDate today) {
+    private List<List<DayStatus>> computeHeatmap(Habit habit, List<HabitSchedule> scheduleHistory, LocalDate today) {
         LocalDate currentWeekMonday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
         LocalDate heatmapStartMonday = currentWeekMonday.minusWeeks(HEATMAP_WEEK_COUNT - 1L);
-        Habit habit = habitRepository.findById(habitId).orElseThrow(() -> new HabitNotFoundException(habitId));
 
         List<List<DayStatus>> heatmap = new ArrayList<>();
         for (int week = 0; week < HEATMAP_WEEK_COUNT; week++) {
             List<DayStatus> row = new ArrayList<>();
             for (int day = 0; day < 7; day++) {
                 LocalDate date = heatmapStartMonday.plusWeeks(week).plusDays(day);
-                row.add(resolveDayStatus(habitId, habit, date, scheduleHistory, today));
+                row.add(resolveDayStatus(habit, date, scheduleHistory, today));
             }
             heatmap.add(row);
         }
         return heatmap;
     }
 
-    private DayStatus resolveDayStatus(long habitId, Habit habit, LocalDate date, List<HabitSchedule> scheduleHistory, LocalDate today) {
-        if (habitLogRepository.existsByHabit_IdAndCompletionDate(habitId, date)) {
+    private DayStatus resolveDayStatus(Habit habit, LocalDate date, List<HabitSchedule> scheduleHistory, LocalDate today) {
+        if (habitLogRepository.existsByHabit_IdAndCompletionDate(habit.getId(), date)) {
             return DayStatus.DONE;
         }
 

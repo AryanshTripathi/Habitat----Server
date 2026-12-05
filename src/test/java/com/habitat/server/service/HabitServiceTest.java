@@ -17,9 +17,11 @@ import com.habitat.server.model.HabitSchedule;
 import com.habitat.server.repository.HabitLogRepository;
 import com.habitat.server.repository.HabitRepository;
 import com.habitat.server.repository.HabitScheduleRepository;
+import com.habitat.server.security.CurrentUser;
 import com.habitat.server.time.UserClock;
 import com.habitat.server.testsupport.HabitTestDataFactory;
 import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -57,12 +59,21 @@ class HabitServiceTest {
     @Mock
     private HabitScheduleRepository habitScheduleRepository;
 
+    @Mock
+    private CurrentUser currentUser;
+
     // A real clock (not a mock): tests compare against LocalDate.now() in the JVM's zone, which is the default zone here.
     @Spy
     private UserClock userClock = new UserClock(Clock.systemDefaultZone(), "");
 
     @InjectMocks
     private HabitService habitService;
+
+    // Every test acts as the same signed-in user (id 1) unless it overrides this itself.
+    @BeforeEach
+    void stubCurrentUser() {
+        lenient().when(currentUser.id()).thenReturn(1L);
+    }
 
     @Test
     void createHabit_wiresBackReferenceOnEverySchedule() {
@@ -86,7 +97,7 @@ class HabitServiceTest {
         Habit habit = HabitTestDataFactory.aHabit();
         HabitTestDataFactory.setId(habit, 1L);
         HabitTestDataFactory.setCreatedOn(habit, LocalDate.now().minusMonths(1));
-        when(habitRepository.findById(1L)).thenReturn(Optional.of(habit));
+        when(habitRepository.findByIdAndUserId(1L, 1L)).thenReturn(Optional.of(habit));
 
         HabitDetailResponse result = habitService.getHabitById(1L);
 
@@ -95,7 +106,7 @@ class HabitServiceTest {
 
     @Test
     void getHabitById_nonExistentId_throwsHabitNotFoundException() {
-        when(habitRepository.findById(99L)).thenReturn(Optional.empty());
+        when(habitRepository.findByIdAndUserId(99L, 1L)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> habitService.getHabitById(99L))
             .isInstanceOf(HabitNotFoundException.class);
@@ -103,7 +114,7 @@ class HabitServiceTest {
 
     @Test
     void deleteHabit_existingId_callsRepositoryDeleteById() {
-        when(habitRepository.existsById(1L)).thenReturn(true);
+        when(habitRepository.existsByIdAndUserId(1L, 1L)).thenReturn(true);
 
         habitService.deleteHabit(1L);
 
@@ -112,7 +123,7 @@ class HabitServiceTest {
 
     @Test
     void deleteHabit_nonExistentId_throwsException_andNeverCallsDelete() {
-        when(habitRepository.existsById(99L)).thenReturn(false);
+        when(habitRepository.existsByIdAndUserId(99L, 1L)).thenReturn(false);
 
         assertThatThrownBy(() -> habitService.deleteHabit(99L))
             .isInstanceOf(HabitNotFoundException.class);
@@ -140,7 +151,7 @@ class HabitServiceTest {
             new ArrayList<>(List.of("new-tag")), new ArrayList<>()
         );
 
-        when(habitRepository.findById(1L)).thenReturn(Optional.of(existing));
+        when(habitRepository.findByIdAndUserId(1L, 1L)).thenReturn(Optional.of(existing));
         when(habitRepository.save(any(Habit.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         HabitResponse result = habitService.updateHabit(1L, incoming);
@@ -156,7 +167,7 @@ class HabitServiceTest {
 
     @Test
     void updateHabit_nonExistentId_throwsHabitNotFoundException() {
-        when(habitRepository.findById(99L)).thenReturn(Optional.empty());
+        when(habitRepository.findByIdAndUserId(99L, 1L)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> habitService.updateHabit(99L, HabitTestDataFactory.aHabitRequest()))
             .isInstanceOf(HabitNotFoundException.class);
@@ -167,7 +178,7 @@ class HabitServiceTest {
         Habit existing = HabitTestDataFactory.aHabit();
         HabitRequest incoming = withSchedule(HabitTestDataFactory.aHabitRequest(), null);
 
-        when(habitRepository.findById(1L)).thenReturn(Optional.of(existing));
+        when(habitRepository.findByIdAndUserId(1L, 1L)).thenReturn(Optional.of(existing));
         when(habitRepository.save(any(Habit.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         assertThatCode(() -> habitService.updateHabit(1L, incoming))
@@ -179,7 +190,7 @@ class HabitServiceTest {
         Habit habit1 = HabitTestDataFactory.aHabit();
         Habit habit2 = HabitTestDataFactory.aHabit();
         habit2.setName("Read");
-        when(habitRepository.findAll()).thenReturn(List.of(habit1, habit2));
+        when(habitRepository.findByUserId(1L)).thenReturn(List.of(habit1, habit2));
 
         List<HabitResponse> result = habitService.getAllHabits();
 
@@ -214,7 +225,7 @@ class HabitServiceTest {
             HabitTestDataFactory.aScheduleRequest(DayOfWeek.MONDAY, LocalTime.of(6, 0), LocalTime.of(7, 0)),
             HabitTestDataFactory.aScheduleRequest(DayOfWeek.MONDAY, LocalTime.of(18, 0), LocalTime.of(19, 0)));
 
-        when(habitRepository.findById(1L)).thenReturn(Optional.of(existing));
+        when(habitRepository.findByIdAndUserId(1L, 1L)).thenReturn(Optional.of(existing));
 
         assertThatThrownBy(() -> habitService.updateHabit(1L, incoming))
             .isInstanceOf(DuplicateScheduleException.class);
@@ -224,7 +235,7 @@ class HabitServiceTest {
 
     @Test
     void completeHabit_nonExistentId_throwsHabitNotFoundException() {
-        when(habitRepository.findById(99L)).thenReturn(Optional.empty());
+        when(habitRepository.findByIdAndUserId(99L, 1L)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> habitService.completeHabit(99L))
             .isInstanceOf(HabitNotFoundException.class);
@@ -236,7 +247,7 @@ class HabitServiceTest {
         LocalDate today = LocalDate.now();
         habit.addSchedule(HabitTestDataFactory.aSchedule(today.getDayOfWeek(), LocalTime.of(6, 0), LocalTime.of(7, 0)), LocalDate.now());
 
-        when(habitRepository.findById(1L)).thenReturn(Optional.of(habit));
+        when(habitRepository.findByIdAndUserId(1L, 1L)).thenReturn(Optional.of(habit));
         when(habitLogRepository.existsByHabit_IdAndCompletionDate(1L, today)).thenReturn(true);
 
         assertThatThrownBy(() -> habitService.completeHabit(1L))
@@ -254,7 +265,7 @@ class HabitServiceTest {
             .findFirst().orElseThrow();
         habit.addSchedule(HabitTestDataFactory.aSchedule(notToday, LocalTime.of(6, 0), LocalTime.of(7, 0)), LocalDate.now());
 
-        when(habitRepository.findById(1L)).thenReturn(Optional.of(habit));
+        when(habitRepository.findByIdAndUserId(1L, 1L)).thenReturn(Optional.of(habit));
         when(habitLogRepository.existsByHabit_IdAndCompletionDate(1L, today)).thenReturn(false);
 
         assertThatThrownBy(() -> habitService.completeHabit(1L))
@@ -276,7 +287,7 @@ class HabitServiceTest {
         // single scheduled day a week => the "previous scheduled date" is exactly 7 days back
         LocalDate previousScheduledDate = today.minusDays(7);
 
-        when(habitRepository.findById(1L)).thenReturn(Optional.of(habit));
+        when(habitRepository.findByIdAndUserId(1L, 1L)).thenReturn(Optional.of(habit));
         // first call = the duplicate check (before completing); second call = completedToday,
         // computed while building the response AFTER the completion has been recorded
         when(habitLogRepository.existsByHabit_IdAndCompletionDate(1L, today)).thenReturn(false, true);
@@ -300,7 +311,7 @@ class HabitServiceTest {
         habit.addSchedule(HabitTestDataFactory.aSchedule(today.getDayOfWeek(), LocalTime.of(6, 0), LocalTime.of(7, 0)), LocalDate.now());
         LocalDate previousScheduledDate = today.minusDays(7);
 
-        when(habitRepository.findById(1L)).thenReturn(Optional.of(habit));
+        when(habitRepository.findByIdAndUserId(1L, 1L)).thenReturn(Optional.of(habit));
         when(habitLogRepository.existsByHabit_IdAndCompletionDate(1L, today)).thenReturn(false, true);
         when(habitLogRepository.existsByHabit_IdAndCompletionDate(1L, previousScheduledDate)).thenReturn(false);
         when(habitRepository.save(any(Habit.class))).thenAnswer(invocation -> invocation.getArgument(0));
@@ -323,7 +334,7 @@ class HabitServiceTest {
         habit.addSchedule(HabitTestDataFactory.aSchedule(today.getDayOfWeek(), LocalTime.of(6, 0), LocalTime.of(7, 0)), LocalDate.now());
         habit.addSchedule(HabitTestDataFactory.aSchedule(yesterday.getDayOfWeek(), LocalTime.of(6, 0), LocalTime.of(7, 0)), LocalDate.now());
 
-        when(habitRepository.findById(1L)).thenReturn(Optional.of(habit));
+        when(habitRepository.findByIdAndUserId(1L, 1L)).thenReturn(Optional.of(habit));
         when(habitLogRepository.existsByHabit_IdAndCompletionDate(1L, today)).thenReturn(false, true);
         when(habitLogRepository.existsByHabit_IdAndCompletionDate(1L, yesterday)).thenReturn(true);
         when(habitRepository.save(any(Habit.class))).thenAnswer(invocation -> invocation.getArgument(0));
@@ -337,7 +348,7 @@ class HabitServiceTest {
 
     @Test
     void undoCompletion_nonExistentHabit_throwsHabitNotFoundException() {
-        when(habitRepository.findById(99L)).thenReturn(Optional.empty());
+        when(habitRepository.findByIdAndUserId(99L, 1L)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> habitService.undoCompletion(99L))
             .isInstanceOf(HabitNotFoundException.class);
@@ -348,7 +359,7 @@ class HabitServiceTest {
         Habit habit = HabitTestDataFactory.aHabit();
         LocalDate today = LocalDate.now();
 
-        when(habitRepository.findById(1L)).thenReturn(Optional.of(habit));
+        when(habitRepository.findByIdAndUserId(1L, 1L)).thenReturn(Optional.of(habit));
         when(habitLogRepository.findByHabit_IdAndCompletionDate(1L, today)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> habitService.undoCompletion(1L))
@@ -373,7 +384,7 @@ class HabitServiceTest {
 
         LocalDate previousScheduledDate = today.minusDays(7);
 
-        when(habitRepository.findById(1L)).thenReturn(Optional.of(habit));
+        when(habitRepository.findByIdAndUserId(1L, 1L)).thenReturn(Optional.of(habit));
         when(habitLogRepository.findByHabit_IdAndCompletionDate(1L, today)).thenReturn(Optional.of(todayLog));
         when(habitLogRepository.existsByHabit_IdAndCompletionDate(1L, previousScheduledDate)).thenReturn(false);
         when(habitRepository.save(any(Habit.class))).thenAnswer(invocation -> invocation.getArgument(0));
@@ -400,7 +411,7 @@ class HabitServiceTest {
         LocalDate twoWeeksBack = today.minusDays(14);
         LocalDate threeWeeksBack = today.minusDays(21);
 
-        when(habitRepository.findById(1L)).thenReturn(Optional.of(habit));
+        when(habitRepository.findByIdAndUserId(1L, 1L)).thenReturn(Optional.of(habit));
         when(habitLogRepository.findByHabit_IdAndCompletionDate(1L, today)).thenReturn(Optional.of(todayLog));
         when(habitLogRepository.existsByHabit_IdAndCompletionDate(1L, oneWeekBack)).thenReturn(true);
         when(habitLogRepository.existsByHabit_IdAndCompletionDate(1L, twoWeeksBack)).thenReturn(true);
@@ -427,7 +438,7 @@ class HabitServiceTest {
         todayLog.setCompletionDate(today);
         habit.addLog(todayLog);
 
-        when(habitRepository.findById(1L)).thenReturn(Optional.of(habit));
+        when(habitRepository.findByIdAndUserId(1L, 1L)).thenReturn(Optional.of(habit));
         when(habitLogRepository.findByHabit_IdAndCompletionDate(1L, today)).thenReturn(Optional.of(todayLog));
         when(habitLogRepository.existsByHabit_IdAndCompletionDate(1L, today.minusDays(7))).thenReturn(false);
         when(habitRepository.save(any(Habit.class))).thenAnswer(invocation -> invocation.getArgument(0));
@@ -449,7 +460,7 @@ class HabitServiceTest {
         HabitSchedule schedule = HabitTestDataFactory.aSchedule(today.getDayOfWeek(), LocalTime.of(6, 0), LocalTime.of(7, 0));
         schedule.setHabit(habit);
 
-        when(habitScheduleRepository.findByDayOfWeekAndEffectiveUntilIsNullOrderByStartTime(today.getDayOfWeek()))
+        when(habitScheduleRepository.findByDayOfWeekAndEffectiveUntilIsNullAndHabit_UserIdOrderByStartTime(today.getDayOfWeek(), 1L))
             .thenReturn(List.of(schedule));
         when(habitLogRepository.existsByHabit_IdAndCompletionDate(1L, today)).thenReturn(false);
 
@@ -469,7 +480,7 @@ class HabitServiceTest {
         HabitSchedule schedule = HabitTestDataFactory.aSchedule(today.getDayOfWeek(), LocalTime.of(6, 0), LocalTime.of(7, 0));
         schedule.setHabit(habit);
 
-        when(habitScheduleRepository.findByDayOfWeekAndEffectiveUntilIsNullOrderByStartTime(today.getDayOfWeek()))
+        when(habitScheduleRepository.findByDayOfWeekAndEffectiveUntilIsNullAndHabit_UserIdOrderByStartTime(today.getDayOfWeek(), 1L))
             .thenReturn(List.of(schedule));
         when(habitLogRepository.existsByHabit_IdAndCompletionDate(1L, today)).thenReturn(true);
 
@@ -481,7 +492,7 @@ class HabitServiceTest {
     @Test
     void getTodaySchedule_noHabitsScheduledToday_returnsEmptyList() {
         LocalDate today = LocalDate.now();
-        when(habitScheduleRepository.findByDayOfWeekAndEffectiveUntilIsNullOrderByStartTime(today.getDayOfWeek()))
+        when(habitScheduleRepository.findByDayOfWeekAndEffectiveUntilIsNullAndHabit_UserIdOrderByStartTime(today.getDayOfWeek(), 1L))
             .thenReturn(List.of());
 
         assertThat(habitService.getTodaySchedule()).isEmpty();
@@ -515,7 +526,7 @@ class HabitServiceTest {
         LocalDate today = LocalDate.now();
         LocalDate pastDate = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).minusWeeks(2);
 
-        when(habitRepository.findById(1L)).thenReturn(Optional.of(habit));
+        when(habitRepository.findByIdAndUserId(1L, 1L)).thenReturn(Optional.of(habit));
         // lenient: computeWeekStatus/computeEffectiveCurrentStreak also probe other unrelated dates,
         // which should silently default to false - only pastDate's result matters for this test.
         lenient().when(habitLogRepository.existsByHabit_IdAndCompletionDate(1L, pastDate)).thenReturn(true);
@@ -537,7 +548,7 @@ class HabitServiceTest {
             HabitTestDataFactory.aScheduleWithHistory(pastDate.getDayOfWeek(), LocalTime.of(6, 0), LocalTime.of(7, 0),
                 pastDate.minusYears(1), null)
         )));
-        when(habitRepository.findById(1L)).thenReturn(Optional.of(habit));
+        when(habitRepository.findByIdAndUserId(1L, 1L)).thenReturn(Optional.of(habit));
 
         HabitDetailResponse result = habitService.getHabitById(1L);
 
@@ -555,7 +566,7 @@ class HabitServiceTest {
             HabitTestDataFactory.aScheduleWithHistory(today.getDayOfWeek(), LocalTime.of(6, 0), LocalTime.of(7, 0),
                 today.minusYears(1), null)
         )));
-        when(habitRepository.findById(1L)).thenReturn(Optional.of(habit));
+        when(habitRepository.findByIdAndUserId(1L, 1L)).thenReturn(Optional.of(habit));
 
         HabitDetailResponse result = habitService.getHabitById(1L);
 
@@ -577,7 +588,7 @@ class HabitServiceTest {
             HabitTestDataFactory.aScheduleWithHistory(futureDate.getDayOfWeek(), LocalTime.of(6, 0), LocalTime.of(7, 0),
                 today.minusYears(1), null)
         )));
-        when(habitRepository.findById(1L)).thenReturn(Optional.of(habit));
+        when(habitRepository.findByIdAndUserId(1L, 1L)).thenReturn(Optional.of(habit));
 
         HabitDetailResponse result = habitService.getHabitById(1L);
 
@@ -596,7 +607,7 @@ class HabitServiceTest {
             HabitTestDataFactory.aScheduleWithHistory(oldDate.getDayOfWeek(), LocalTime.of(6, 0), LocalTime.of(7, 0),
                 oldDate.minusYears(1), null) // would otherwise resolve as "active and missed"
         )));
-        when(habitRepository.findById(1L)).thenReturn(Optional.of(habit));
+        when(habitRepository.findByIdAndUserId(1L, 1L)).thenReturn(Optional.of(habit));
 
         HabitDetailResponse result = habitService.getHabitById(1L);
 
@@ -618,7 +629,7 @@ class HabitServiceTest {
             HabitTestDataFactory.aScheduleWithHistory(DayOfWeek.MONDAY, LocalTime.of(6, 0), LocalTime.of(7, 0),
                 pastMonday.minusYears(1), null) // scheduled MONDAY only, never TUESDAY
         )));
-        when(habitRepository.findById(1L)).thenReturn(Optional.of(habit));
+        when(habitRepository.findByIdAndUserId(1L, 1L)).thenReturn(Optional.of(habit));
 
         HabitDetailResponse result = habitService.getHabitById(1L);
 
@@ -646,7 +657,7 @@ class HabitServiceTest {
         habit.setHabitSchedule(new ArrayList<>(List.of(
             HabitTestDataFactory.aScheduleWithHistory(DayOfWeek.MONDAY, LocalTime.of(6, 0), LocalTime.of(7, 0), m1, m4)
         )));
-        when(habitRepository.findById(1L)).thenReturn(Optional.of(habit));
+        when(habitRepository.findByIdAndUserId(1L, 1L)).thenReturn(Optional.of(habit));
         lenient().when(habitLogRepository.existsByHabit_IdAndCompletionDate(1L, m1)).thenReturn(true);
 
         HabitDetailResponse result = habitService.getHabitById(1L);
@@ -673,7 +684,7 @@ class HabitServiceTest {
             HabitTestDataFactory.aScheduleWithHistory(pastDate.getDayOfWeek(), LocalTime.of(6, 0), LocalTime.of(7, 0),
                 pastDate.plusDays(1), null)
         )));
-        when(habitRepository.findById(1L)).thenReturn(Optional.of(habit));
+        when(habitRepository.findByIdAndUserId(1L, 1L)).thenReturn(Optional.of(habit));
         lenient().when(habitLogRepository.existsByHabit_IdAndCompletionDate(1L, pastDate)).thenReturn(true);
 
         HabitDetailResponse result = habitService.getHabitById(1L);
