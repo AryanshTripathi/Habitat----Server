@@ -74,7 +74,7 @@ class HabitControllerTest {
             base.unitLabel(), base.frequencyType(), base.reminderEnabled(), base.isActive(), base.tags(),
             base.habitSchedule(), base.createdOn(), base.currentStreak(), base.maxStreak(),
             base.xpPerCompletion(), base.totalXpEarned(), base.completedToday(), base.scheduledToday(),
-            base.totalDaysCompleted(), base.weekStatus(), new ArrayList<>()
+            base.totalDaysCompleted(), base.weekStatus(), new ArrayList<>(), base.stats()
         );
         when(habitService.getHabitById(1L)).thenReturn(detail);
 
@@ -224,7 +224,7 @@ class HabitControllerTest {
             base.unitLabel(), base.frequencyType(), base.reminderEnabled(), base.isActive(), base.tags(),
             base.habitSchedule(), base.createdOn(), currentStreak, base.maxStreak(), base.xpPerCompletion(),
             base.totalXpEarned(), base.completedToday(), base.scheduledToday(), base.totalDaysCompleted(),
-            base.weekStatus()
+            base.weekStatus(), base.stats()
         );
     }
 }

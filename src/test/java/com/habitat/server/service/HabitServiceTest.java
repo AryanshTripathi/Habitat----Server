@@ -701,4 +701,53 @@ class HabitServiceTest {
             base.frequencyType(), base.reminderEnabled(), base.isActive(), base.tags(), scheduleList
         );
     }
+
+    // --- all-time stats ---
+
+    private Habit dailyHabitCreatedDaysAgo(int daysAgo, int... completedDaysAgo) {
+        LocalDate today = LocalDate.now();
+        Habit habit = HabitTestDataFactory.aHabit();
+        HabitTestDataFactory.setId(habit, 1L);
+        HabitTestDataFactory.setCreatedOn(habit, today.minusDays(daysAgo));
+        List<HabitSchedule> schedules = new ArrayList<>();
+        for (DayOfWeek day : DayOfWeek.values()) {
+            schedules.add(HabitTestDataFactory.aScheduleWithHistory(day, LocalTime.of(7, 0), LocalTime.of(8, 0), today.minusDays(daysAgo), null));
+        }
+        habit.setHabitSchedule(schedules);
+        List<HabitLog> logs = new ArrayList<>();
+        for (int ago : completedDaysAgo) {
+            HabitLog log = new HabitLog();
+            log.setCompletionDate(today.minusDays(ago));
+            logs.add(log);
+        }
+        habit.setHabitLog(logs);
+        return habit;
+    }
+
+    @Test
+    void getHabitById_stats_countsMissedScheduledDaysSinceCreation() {
+        // created 9 days ago: 9 past scheduled days (today is still open). 6 were done, 3 missed.
+        Habit habit = dailyHabitCreatedDaysAgo(9, 1, 2, 3, 6, 7, 9);
+        when(habitRepository.findByIdAndUserId(1L, 1L)).thenReturn(Optional.of(habit));
+
+        var stats = habitService.getHabitById(1L).stats();
+
+        assertThat(stats.scheduledDays()).isEqualTo(9);
+        assertThat(stats.missedDays()).isEqualTo(3);
+        assertThat(stats.completionRate()).isEqualTo(67);
+    }
+
+    @Test
+    void getHabitById_stats_todayCountsOnceDoneButNeverAsMissed() {
+        Habit pending = dailyHabitCreatedDaysAgo(0);
+        when(habitRepository.findByIdAndUserId(1L, 1L)).thenReturn(Optional.of(pending));
+        assertThat(habitService.getHabitById(1L).stats().scheduledDays()).isZero();
+        assertThat(habitService.getHabitById(1L).stats().completionRate()).isZero();
+
+        Habit done = dailyHabitCreatedDaysAgo(0, 0);
+        when(habitRepository.findByIdAndUserId(1L, 1L)).thenReturn(Optional.of(done));
+        var stats = habitService.getHabitById(1L).stats();
+        assertThat(stats.scheduledDays()).isEqualTo(1);
+        assertThat(stats.completionRate()).isEqualTo(100);
+    }
 }

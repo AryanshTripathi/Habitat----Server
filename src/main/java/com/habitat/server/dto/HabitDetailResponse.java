@@ -27,5 +27,6 @@ public record HabitDetailResponse(
     boolean scheduledToday,
     long totalDaysCompleted,
     List<Boolean> weekStatus,
-    List<List<DayStatus>> heatmap
+    List<List<DayStatus>> heatmap,
+    HabitStats stats
 ) {}

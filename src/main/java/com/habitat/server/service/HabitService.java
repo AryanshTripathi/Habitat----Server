@@ -5,6 +5,7 @@ import com.habitat.server.dto.HabitDetailResponse;
 import com.habitat.server.dto.HabitRequest;
 import com.habitat.server.dto.HabitResponse;
 import com.habitat.server.dto.HabitScheduleRequest;
+import com.habitat.server.dto.HabitStats;
 import com.habitat.server.dto.HabitScheduleResponse;
 import com.habitat.server.dto.ScheduleTodayRowResponse;
 import com.habitat.server.exception.DuplicateCompletionException;
@@ -244,7 +245,8 @@ public class HabitService {
             completedToday,
             scheduledToday,
             totalDaysCompleted,
-            weekStatus
+            weekStatus,
+            computeStats(habit, today)
         );
     }
 
@@ -274,7 +276,8 @@ public class HabitService {
             base.scheduledToday(),
             base.totalDaysCompleted(),
             base.weekStatus(),
-            heatmap
+            heatmap,
+            base.stats()
         );
     }
 
@@ -318,6 +321,32 @@ public class HabitService {
         LocalDate lastOpportunity = walkBackToNearestScheduledDay(today, scheduledDays);
         boolean lastOpportunityCompleted = habitLogRepository.existsByHabit_IdAndCompletionDate(habit.getId(), lastOpportunity);
         return lastOpportunityCompleted ? habit.getCurrentStreak() : 0;
+    }
+
+    private HabitStats computeStats(Habit habit, LocalDate today) {
+        if (habit.getCreatedOn() == null || habit.getHabitSchedule() == null) {
+            return HabitStats.EMPTY;
+        }
+        Set<LocalDate> done = habit.getHabitLog() == null ? Set.of() : habit.getHabitLog().stream()
+            .map(HabitLog::getCompletionDate)
+            .collect(Collectors.toSet());
+        int scheduled = 0;
+        int missed = 0;
+        for (LocalDate date = habit.getCreatedOn(); !date.isAfter(today); date = date.plusDays(1)) {
+            if (done.contains(date)) {
+                scheduled++;
+                continue;
+            }
+            LocalDate day = date;
+            boolean wasScheduled = habit.getHabitSchedule().stream()
+                .anyMatch(s -> s.getDayOfWeek() == day.getDayOfWeek() && s.isActiveOnDate(day));
+            if (wasScheduled && date.isBefore(today)) {
+                scheduled++;
+                missed++;
+            }
+        }
+        int rate = scheduled == 0 ? 0 : Math.round(100f * (scheduled - missed) / scheduled);
+        return new HabitStats(scheduled, missed, rate);
     }
 
     private List<Boolean> computeWeekStatus(long habitId, LocalDate today) {

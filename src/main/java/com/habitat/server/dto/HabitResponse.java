@@ -26,5 +26,6 @@ public record HabitResponse(
     boolean completedToday,
     boolean scheduledToday,
     long totalDaysCompleted,
-    List<Boolean> weekStatus
+    List<Boolean> weekStatus,
+    HabitStats stats
 ) {}
